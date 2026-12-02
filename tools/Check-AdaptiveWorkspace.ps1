@@ -29,6 +29,7 @@ public class Frame {
 public class SplitView { public bool IsPaneOpen;public double OpenPaneLength; }
 public class Placeholder { public Windows.UI.Xaml.Visibility Visibility; }
 public class Workspace {
+ class QueueStub{public void Clear(){}} QueueStub _chatActivation=new QueueStub();
  string _selectedChat;bool _active=true;
  public double ActualWidth;
  bool IsWide { get { return ActualWidth>=900; } }

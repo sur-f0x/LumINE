@@ -512,6 +512,28 @@ namespace LumINE.Services.Vyline
             lock (_lock) return _chats.ToList();
         }
 
+        public async Task<Chat> GetCachedChatAsync(string chatMid)
+        {
+            Chat chat;
+            lock (_lock) chat = _chats.Find(c => c.ChatMid == chatMid);
+            if (chat != null) return chat;
+            // A direct activation races the roster refresh. Read the requested
+            // identity without replacing a newer in-memory roster with old disk data.
+            try
+            {
+                var file = await ApplicationData.Current.LocalFolder.GetFileAsync("accounts/" + AccountId + "/chats.json");
+                var text = await FileIO.ReadTextAsync(file);
+                foreach (var entry in Windows.Data.Json.JsonArray.Parse(text))
+                {
+                    var fields = entry.GetObject();
+                    if (GetJsonStr(fields, "mid") == chatMid)
+                        return new Chat { ChatMid = chatMid, ChatName = GetJsonStr(fields, "name") };
+                }
+            }
+            catch { }
+            return null;
+        }
+
         public async Task LoadUnreadCountsAsync()
         {
             lock (_lock) if (_unreadLoaded) return;

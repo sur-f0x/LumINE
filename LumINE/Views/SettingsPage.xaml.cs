@@ -26,17 +26,26 @@ namespace LumINE.Views
             NotificationsToggle.IsOn = session != null && BackgroundNotifications.IsEnabled(session.AccountId);
             HelloToggle.IsOn = AppSettings.RequireHello; HideContentToggle.IsOn = AppSettings.HideMessageContent; AnimateToggle.IsOn = AppSettings.AnimateStickers;
             StickerSoundToggle.IsOn = AppSettings.PlayStickerSounds;
+            PeopleSyncToggle.IsEnabled = session != null;
+            PeopleSyncToggle.IsOn = session != null && PeopleContactSync.IsEnabled(session.AccountId);
             RefreshStatus();
         }
         protected override void OnNavigatedFrom(NavigationEventArgs args) { SystemNavigationManager.GetForCurrentView().BackRequested -= OnBackRequested; base.OnNavigatedFrom(args); }
         private void OnBackRequested(object sender, BackRequestedEventArgs args) { if (args.Handled) return; if (_saving) { args.Handled = true; return; } if (Frame != null && Frame.CanGoBack) { args.Handled = true; Frame.GoBack(); } }
         private void BackButton_Click(object sender, RoutedEventArgs args) { if (!_saving && Frame.CanGoBack) Frame.GoBack(); else if (!_saving && Frame.Tag is ChatListPage) ((ChatListPage)Frame.Tag).ShowChatList(); }
-        private void RefreshStatus() { NotificationStatusText.Text = BackgroundNotifications.RegistrationStatus + "\n" + BackgroundNotifications.RealtimeStatus + "\n" + BackgroundNotifications.DeliveryStatus; }
+        private void RefreshStatus()
+        {
+            NotificationStatusText.Text = BackgroundNotifications.RegistrationStatus + "\n" + BackgroundNotifications.RealtimeStatus + "\n" + BackgroundNotifications.DeliveryStatus;
+            var session = SessionManager.Current;
+            PeopleSyncStatusText.Text = PeopleContactSync.Status(session == null ? null : session.AccountId);
+            PeopleSyncNowButton.IsEnabled = !_saving && session != null && PeopleContactSync.IsEnabled(session.AccountId);
+        }
         private async void Save_Click(object sender, RoutedEventArgs args)
         {
             if (_saving) return; _saving = true; SaveButton.IsEnabled = false;
             bool hello = HelloToggle.IsOn, hide = HideContentToggle.IsOn, animate = AnimateToggle.IsOn, notifications = NotificationsToggle.IsOn;
             bool stickerSounds = StickerSoundToggle.IsOn;
+            bool people = PeopleSyncToggle.IsOn;
             using (_progress.BeginBusy())
             try
             {
@@ -50,10 +59,26 @@ namespace LumINE.Views
                 AppSettings.PlayStickerSounds = stickerSounds;
                 if (!animate) PreparedStickerCache.Clear();
                 await BackgroundNotifications.ApplyContentPrivacyAsync();
+                if (session != null && (people != PeopleContactSync.IsEnabled(session.AccountId) || (!people && PeopleContactSync.HasManagedContacts(session.AccountId))))
+                {
+                    PeopleSyncStatusText.Text = people ? "Peopleへの同期を開始しています…" : "Peopleの同期済み連絡先を削除しています…";
+                    await PeopleContactSync.SetEnabledAsync(session, people);
+                }
                 StatusText.Text = "設定を保存しました。"; RefreshStatus();
             }
-            catch (Exception ex) { StatusText.Text = "設定を保存できませんでした: " + ex.Message; }
-            finally { _saving = false; SaveButton.IsEnabled = true; }
+            catch (Exception ex) { StatusText.Text = "設定を保存できませんでした: " + ex.Message; var session = SessionManager.Current; PeopleSyncToggle.IsOn = session != null && PeopleContactSync.IsEnabled(session.AccountId); }
+            finally { _saving = false; SaveButton.IsEnabled = true; RefreshStatus(); }
+        }
+        private async void PeopleSyncNow_Click(object sender, RoutedEventArgs args)
+        {
+            if (_saving) return;
+            var session = SessionManager.Current;
+            if (session == null || !PeopleContactSync.IsEnabled(session.AccountId)) return;
+            _saving = true; SaveButton.IsEnabled = false; PeopleSyncNowButton.IsEnabled = false;
+            using (_progress.BeginBusy())
+            try { PeopleSyncStatusText.Text = "Peopleに同期しています…"; await PeopleContactSync.SyncNowAsync(session); StatusText.Text = "Peopleへの同期が完了しました。"; }
+            catch (Exception ex) { StatusText.Text = "Peopleに同期できませんでした: " + ex.Message; }
+            finally { _saving = false; SaveButton.IsEnabled = true; RefreshStatus(); }
         }
         private void TestNotification_Click(object sender, RoutedEventArgs args) { try { BackgroundNotifications.ShowTestNotification(); RefreshStatus(); StatusText.Text = "保存済みの設定でテスト通知を送信しました。"; } catch (Exception ex) { StatusText.Text = ex.Message; } }
         private async void LockScreen_Click(object sender, RoutedEventArgs args) { await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:lockscreen")); }

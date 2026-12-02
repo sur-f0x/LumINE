@@ -20,7 +20,7 @@ namespace Windows.UI.Xaml.Controls {
     }
 }
 namespace Windows.UI.Core { public enum CoreDispatcherPriority { Normal } }
-namespace LumINE.Views { public class ChatRoomPage {} public class ChatListPage { public string ChatId; public void OpenChat(string id) { ChatId=id; } } public class UnlockPage {} public class LoginPage {} }
+namespace LumINE.Views { public class ChatRoomPage {} public class ChatListPage { public string ChatId; public void QueueOpenChat(string id) { ChatId=id; } } public class UnlockPage {} public class LoginPage {} }
 namespace LumINE.Utils { public static class CrashDiagnostics { public static int Errors; public static void Record(string stage,Exception error) { Errors++; } } }
 namespace LumINE {
     public class BootstrapHarness {

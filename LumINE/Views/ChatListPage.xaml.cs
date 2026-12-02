@@ -16,6 +16,8 @@ namespace LumINE.Views
         private bool _active;
         private string _selectedChat;
         private string _accountId;
+        private bool _loaded, _chatOpenQueued;
+        private readonly LumINE.Utils.ChatActivationQueue _chatActivation = new LumINE.Utils.ChatActivationQueue();
         private bool IsWide { get { return ActualWidth >= 900; } }
 
         public ChatListPage()
@@ -26,6 +28,8 @@ namespace LumINE.Views
             ChatsFlip.RegisterPropertyChangedCallback(Windows.UI.Xaml.Controls.Primitives.Selector.SelectedIndexProperty, OnTabSelectionChanged);
             this.DataContext = ViewModel;
             ConversationFrame.Tag = this;
+            Loaded += (s, e) => { _loaded = true; SchedulePendingChat(); };
+            Unloaded += (s, e) => { _loaded = false; };
             SizeChanged += (s, e) => { UpdateWorkspace(); UpdateTabButtons(); };
         }
 
@@ -40,7 +44,7 @@ namespace LumINE.Views
             }
             _active = true;
             Windows.UI.Core.SystemNavigationManager.GetForCurrentView().BackRequested += WorkspaceBackRequested;
-            if (!string.IsNullOrEmpty(_selectedChat)) OpenChat(_selectedChat);
+            if (!string.IsNullOrEmpty(_selectedChat)) QueueOpenChat(_selectedChat);
             UpdateWorkspace();
             LumINE.Utils.ForegroundUi.Ready += OnChatsUpdated;
             ViewModel.LatestMessagesUpdated += ScrollToTop;
@@ -56,18 +60,27 @@ namespace LumINE.Views
                 session.Sync.EventsReceived += OnEventsReceived;
             }
 
-            using (ViewModel.BeginBusy())
+            var loading = ViewModel;
+            try
             {
-                await BackgroundNotifications.EnsureRealtimeAsync();
-                await ViewModel.LoadChatsAsync();
+                using (loading.BeginBusy())
+                {
+                    await BackgroundNotifications.EnsureRealtimeAsync();
+                    if (!_active || !object.ReferenceEquals(session, SessionManager.Current) || !object.ReferenceEquals(loading, ViewModel)) return;
+                    await loading.LoadChatsAsync();
+                }
+                if (!_active || !object.ReferenceEquals(loading, ViewModel)) return;
+                UpdateTabButtons();
+                _ = PeopleContactSync.RefreshIfEnabledAsync(SessionManager.Current);
             }
-            UpdateTabButtons();
+            catch (Exception ex) { LumINE.Utils.CrashDiagnostics.Record("ChatList.Open", ex); }
         }
 
         protected override void OnNavigatedFrom(Windows.UI.Xaml.Navigation.NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
             _active = false;
+            _chatActivation.Clear();
             Windows.UI.Core.SystemNavigationManager.GetForCurrentView().BackRequested -= WorkspaceBackRequested;
             // Child Frame pages must receive OnNavigatedFrom when the root is
             // replaced (Hello/login), otherwise hidden conversations keep polling.
@@ -133,7 +146,15 @@ namespace LumINE.Views
             if (!LumINE.Utils.ForegroundUi.IsCurrent(generation)) return;
             try
             {
-                await LumINE.Utils.UiDispatcher.RunAsync(Dispatcher, async () => { if (_active && LumINE.Utils.ForegroundUi.IsCurrent(generation)) await ViewModel.LoadChatsAsync(); });
+                await LumINE.Utils.UiDispatcher.RunAsync(Dispatcher, async () =>
+                {
+                    if (_active && LumINE.Utils.ForegroundUi.IsCurrent(generation))
+                    {
+                        SchedulePendingChat();
+                        await ViewModel.LoadChatsAsync();
+                        if (_active) _ = PeopleContactSync.RefreshIfEnabledAsync(SessionManager.Current);
+                    }
+                });
             }
             catch (Exception ex) { LumINE.Utils.CrashDiagnostics.Record("ChatList.Refresh", ex); }
         }
@@ -222,14 +243,49 @@ namespace LumINE.Views
 
         public void OpenChat(string chatMid)
         {
+            _chatActivation.Clear();
             _selectedChat = chatMid;
             ConversationFrame.Navigate(typeof(ChatRoomPage), chatMid);
             ConversationFrame.BackStack.Clear();
             UpdateWorkspace();
         }
 
+        public void QueueOpenChat(string chatMid)
+        {
+            var session = SessionManager.Current;
+            if (!_active || session == null || string.IsNullOrEmpty(chatMid)) return;
+            _chatActivation.Request(session.AccountId, chatMid);
+            SchedulePendingChat();
+        }
+
+        private async void SchedulePendingChat()
+        {
+            if (_chatOpenQueued || !_chatActivation.HasPending || !_active || !_loaded || !LumINE.Utils.ForegroundUi.IsReady) return;
+            _chatOpenQueued = true;
+            try
+            {
+                // Never nest a child navigation inside the root Frame's Navigate.
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
+                {
+                    var session = SessionManager.Current;
+                    string chat = _chatActivation.Take(session == null ? null : session.AccountId,
+                        _active && _loaded && LumINE.Utils.ForegroundUi.IsReady);
+                    if (chat == null) return;
+                    if (_selectedChat == chat && ConversationFrame.Content is ChatRoomPage) return;
+                    OpenChat(chat);
+                });
+            }
+            catch (Exception ex)
+            {
+                LumINE.Utils.CrashDiagnostics.Record("ChatList.Activation", ex);
+                if (_active) ViewModel.StatusMessage = "トークを開けませんでした。一覧からもう一度選択してください。";
+            }
+            finally { _chatOpenQueued = false; if (_chatActivation.HasPending) SchedulePendingChat(); }
+        }
+
         public void ShowChatList()
         {
+            _chatActivation.Clear();
             _selectedChat = null;
             ConversationFrame.Navigate(typeof(Page));
             ConversationFrame.BackStack.Clear();

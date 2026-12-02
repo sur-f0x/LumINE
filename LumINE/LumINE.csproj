@@ -19,6 +19,13 @@
     <WindowsXamlEnableOverview>true</WindowsXamlEnableOverview>
     <PackageCertificateKeyFile>LumINE_TemporaryKey.pfx</PackageCertificateKeyFile>
     <AppxPackageSigningEnabled Condition="!Exists('$(MSBuildProjectDirectory)\LumINE_TemporaryKey.pfx')">false</AppxPackageSigningEnabled>
+    <GenerateAppInstallerFile>False</GenerateAppInstallerFile>
+    <AppxAutoIncrementPackageRevision>True</AppxAutoIncrementPackageRevision>
+    <AppxBundle>Always</AppxBundle>
+    <AppxBundlePlatforms>x86|x64|arm</AppxBundlePlatforms>
+    <PackageCertificateThumbprint>9C29F972F30782A54518F349E217057370F1EB3C</PackageCertificateThumbprint>
+    <AppInstallerUpdateFrequency>1</AppInstallerUpdateFrequency>
+    <AppInstallerCheckForUpdateFrequency>OnApplicationRun</AppInstallerCheckForUpdateFrequency>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x86'">
     <DebugSymbols>true</DebugSymbols>
@@ -150,7 +157,9 @@
       <DependentUpon>MainPage.xaml</DependentUpon>
     </Compile>
     <Compile Include="Properties\AssemblyInfo.cs" />
-    <Compile Include="Views\AttributionsPage.xaml.cs"><DependentUpon>AttributionsPage.xaml</DependentUpon></Compile>
+    <Compile Include="Views\AttributionsPage.xaml.cs">
+      <DependentUpon>AttributionsPage.xaml</DependentUpon>
+    </Compile>
     <Compile Include="Models\RsaKeyInfo.cs" />
     <Compile Include="Models\LineModels.cs" />
     <Compile Include="Utils\Curve25519.cs" />
@@ -198,6 +207,10 @@
     <Compile Include="Utils\CrashDiagnostics.cs" />
     <Compile Include="Views\MessageText.cs" />
     <Compile Include="Utils\ApngAnimation.cs" />
+    <Compile Include="Utils\UiImageLoader.cs" />
+    <Compile Include="Services\Vyline\PeopleContactPolicy.cs" />
+    <Compile Include="Services\Vyline\PeopleContactSync.cs" />
+    <Compile Include="Utils\PeopleMessageNavigation.cs" />
     <Compile Include="Services\Vyline\MessageTimeline.cs" />
     <Compile Include="Services\Vyline\EmojiReactionCatalog.cs" />
     <Compile Include="Services\Vyline\StickerCatalogProtocol.cs" />
@@ -317,7 +330,10 @@
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
-    <Page Include="Views\AttributionsPage.xaml"><Generator>MSBuild:Compile</Generator><SubType>Designer</SubType></Page>
+    <Page Include="Views\AttributionsPage.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETCore.UniversalWindowsPlatform">

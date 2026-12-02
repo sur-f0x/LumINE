@@ -350,6 +350,7 @@ namespace LumINE.Services.Vyline
             lock (_lock)
                 if (_current != null) accountId = _current.AccountId;
             if (!string.IsNullOrEmpty(accountId)) await BackgroundNotifications.SetEnabledAsync(accountId, false);
+            await PeopleContactSync.DisableOnLogoutAsync(Current);
             Clear();
             if (!string.IsNullOrEmpty(accountId))
                 await TokenStore.DeleteAsync(accountId).ConfigureAwait(false);

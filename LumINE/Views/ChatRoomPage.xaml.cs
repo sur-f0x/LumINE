@@ -30,6 +30,8 @@ namespace LumINE.Views
         private bool _bottomScrollQueued;
         private ScrollViewer _messagesScroll;
         private object _bottomScrollTarget;
+        private LineSession _roomSession;
+        private int _headerRequest;
 
         public ChatRoomPage()
         {
@@ -58,39 +60,59 @@ namespace LumINE.Views
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
-            _active = true;
-            LumINE.Utils.ForegroundUi.Ready += OnForegroundReady;
-            SystemNavigationManager.GetForCurrentView().BackRequested += OnSystemBackRequested;
-            SystemNavigationManager.GetForCurrentView().AppViewBackButtonVisibility =
-                Frame.CanGoBack ? AppViewBackButtonVisibility.Visible : AppViewBackButtonVisibility.Collapsed;
-            if (e.Parameter is string chatMid)
+            try
             {
-                _chatMid = chatMid;
-                _searchPinned = false;
-                _openingPhoto = false;
-                ViewModel = new ChatRoomViewModel(chatMid);
-                ViewModel.MessagesChanged += ScrollToLatest;
-                this.DataContext = ViewModel;
-
-                var session = SessionManager.Current;
-                if (session != null)
+                _active = true;
+                LumINE.Utils.ForegroundUi.Ready += OnForegroundReady;
+                SystemNavigationManager.GetForCurrentView().BackRequested += OnSystemBackRequested;
+                SystemNavigationManager.GetForCurrentView().AppViewBackButtonVisibility =
+                    Frame != null && Frame.CanGoBack ? AppViewBackButtonVisibility.Visible : AppViewBackButtonVisibility.Collapsed;
+                if (e.Parameter is string chatMid)
                 {
-                    session.EnsureSyncStarted();
-                    session.Sync.ActiveChatId = chatMid;
-                    session.Read.ReadReceiptsUpdated += OnReadReceiptsUpdated;
-                    if (!_subscribed)
-                    {
-                        _subscribed = true;
-                        session.Sync.EventsReceived += OnEventsReceived;
-                    }
-                    ChatNameText.Text = ResolveChatName(session, chatMid);
-                    _ = ViewModel.RunBusyAsync(() => UpdateGroupHeaderAsync(session, chatMid));
-                }
+                    _chatMid = chatMid;
+                    _searchPinned = false;
+                    _openingPhoto = false;
+                    ViewModel = new ChatRoomViewModel(chatMid);
+                    ViewModel.MessagesChanged += ScrollToLatest;
+                    this.DataContext = ViewModel;
 
-                await ViewModel.LoadMessagesAsync();
-                ScrollToLatest();
-                await ViewModel.MarkAsReadAsync();
-                _ = ViewModel.LoadOlderHistoryAsync();
+                    var session = SessionManager.Current;
+                    _roomSession = session;
+                    if (session != null)
+                    {
+                        session.EnsureSyncStarted();
+                        session.Sync.ActiveChatId = chatMid;
+                        session.Read.ReadReceiptsUpdated += OnReadReceiptsUpdated;
+                        if (!_subscribed)
+                        {
+                            _subscribed = true;
+                            session.Sync.EventsReceived += OnEventsReceived;
+                        }
+                        ChatNameText.Text = ResolveChatName(session, chatMid);
+                        _ = ViewModel.RunBusyAsync(() => UpdateChatHeaderAsync(session, chatMid));
+                    }
+
+                    var loading = ViewModel;
+                    try
+                    {
+                        await loading.LoadMessagesAsync();
+                        if (!_active || !object.ReferenceEquals(ViewModel, loading)) return;
+                        ScrollToLatest();
+                        await loading.MarkAsReadAsync();
+                        if (!_active || !object.ReferenceEquals(ViewModel, loading)) return;
+                        _ = loading.LoadOlderHistoryAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        LumINE.Utils.CrashDiagnostics.Record("ChatRoom.Open", ex);
+                        if (_active && object.ReferenceEquals(ViewModel, loading)) loading.StatusMessage = "トークを読み込めませんでした。もう一度開いてください。";
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LumINE.Utils.CrashDiagnostics.Record("ChatRoom.Initialize", ex);
+                if (_active && ViewModel != null) ViewModel.StatusMessage = "トークを開けませんでした。もう一度開いてください。";
             }
         }
 
@@ -98,13 +120,16 @@ namespace LumINE.Views
         {
             base.OnNavigatedFrom(e);
             _active = false;
+            _headerRequest++;
+            if (ViewModel != null) ViewModel.Deactivate();
             StickerSoundPlayer.Stop();
             _followLatest = false;
             _bottomScrollTarget = null;
             LumINE.Utils.ForegroundUi.Ready -= OnForegroundReady;
             if (ViewModel != null) ViewModel.MessagesChanged -= ScrollToLatest;
             SystemNavigationManager.GetForCurrentView().BackRequested -= OnSystemBackRequested;
-            var session = SessionManager.Current;
+            var session = _roomSession;
+            _roomSession = null;
             if (session != null)
             {
                 session.Read.ReadReceiptsUpdated -= OnReadReceiptsUpdated;
@@ -156,33 +181,62 @@ namespace LumINE.Views
                 var chats = session.Store.GetCachedChats();
                 foreach (var c in chats)
                 {
-                    if (c.ChatMid == chatMid && !string.IsNullOrEmpty(c.ChatName))
+                    if (c.ChatMid == chatMid && !string.IsNullOrWhiteSpace(c.ChatName) && c.ChatName != chatMid)
                         return c.ChatName;
                 }
             }
             catch { }
-            return chatMid;
+            return "トーク";
         }
 
-        private async Task UpdateGroupHeaderAsync(LineSession session, string chatMid)
+        private bool CanUpdateHeader(LineSession session, string chatMid, int request)
         {
-            if (session == null || string.IsNullOrEmpty(chatMid) ||
-                !(chatMid.StartsWith("c", StringComparison.Ordinal) || chatMid.StartsWith("r", StringComparison.Ordinal))) return;
+            return session != null && _active && _chatMid == chatMid && _headerRequest == request &&
+                LumINE.Utils.ForegroundUi.IsReady && object.ReferenceEquals(session, SessionManager.Current) && !session.Disabled;
+        }
+
+        private async Task UpdateChatHeaderAsync(LineSession session, string chatMid)
+        {
+            int request = ++_headerRequest;
+            if (session == null || string.IsNullOrEmpty(chatMid) || !CanUpdateHeader(session, chatMid, request)) return;
             try
             {
-                var details = await session.Talk.GetChatsAsync(false, 1, new List<string> { chatMid });
-                if (details.Count > 0 && details[0].MemberCount.HasValue && details[0].MemberCount.Value > 0)
+                var cached = await session.Store.GetCachedChatAsync(chatMid);
+                if (!CanUpdateHeader(session, chatMid, request)) return;
+                if (cached != null && !string.IsNullOrWhiteSpace(cached.ChatName) && cached.ChatName != chatMid)
+                    ChatNameText.Text = cached.ChatName;
+                if (chatMid.StartsWith("u", StringComparison.Ordinal))
                 {
-                    ChatNameText.Text = StripMemberSuffix(details[0].ChatName ?? ResolveChatName(session, chatMid)) + " (" + details[0].MemberCount.Value + ")";
+                    if (cached != null && !string.IsNullOrWhiteSpace(cached.ChatName) && cached.ChatName != chatMid) return;
+                    // Direct activation need not wait for the entire roster.
+                    var contact = await session.Talk.GetContactAsync(chatMid);
+                    if (!CanUpdateHeader(session, chatMid, request)) return;
+                    object value;
+                    if (!contact.TryGetValue(1, out value) || !string.Equals(value as string, chatMid, StringComparison.Ordinal)) return;
+                    string name = contact.TryGetValue(27, out value) ? value as string : null;
+                    if (string.IsNullOrWhiteSpace(name)) name = contact.TryGetValue(22, out value) ? value as string : null;
+                    if (!string.IsNullOrWhiteSpace(name) && name != chatMid) ChatNameText.Text = name;
+                    return;
+                }
+                var details = await session.Talk.GetChatsAsync(false, 1, new List<string> { chatMid });
+                if (!CanUpdateHeader(session, chatMid, request)) return;
+                var detail = details.Find(chat => chat.ChatMid == chatMid);
+                if (detail != null && detail.MemberCount.HasValue && detail.MemberCount.Value > 0)
+                {
+                    string title = detail.ChatName;
+                    if (string.IsNullOrWhiteSpace(title) || title == chatMid) title = ResolveChatName(session, chatMid);
+                    ChatNameText.Text = StripMemberSuffix(title) + " (" + detail.MemberCount.Value + ")";
                     return;
                 }
                 var groups = await session.Talk.GetGroupsAsync(new List<string> { chatMid });
+                if (!CanUpdateHeader(session, chatMid, request)) return;
                 foreach (var group in groups)
                 {
                     object idValue;
                     if (!group.TryGetValue(1, out idValue) || !string.Equals(idValue == null ? null : idValue.ToString(), chatMid, StringComparison.Ordinal)) continue;
                     object nameValue, membersValue;
                     string name = group.TryGetValue(10, out nameValue) && nameValue != null ? nameValue.ToString() : ResolveChatName(session, chatMid);
+                    if (string.IsNullOrWhiteSpace(name) || name == chatMid) name = ResolveChatName(session, chatMid);
                     int count = 0;
                     if (group.TryGetValue(20, out membersValue))
                         count = CountGroupMembers(membersValue);
@@ -198,7 +252,7 @@ namespace LumINE.Views
                     return;
                 }
             }
-            catch (Exception ex) { System.Diagnostics.Debug.WriteLine("[ChatRoom] group header lookup failed: " + ex.Message); }
+            catch (Exception ex) { LumINE.Utils.CrashDiagnostics.Record("ChatRoom.Header", ex); }
         }
 
         private static int CountGroupMembers(object membersValue)
@@ -264,6 +318,8 @@ namespace LumINE.Views
             if (!_active || ViewModel == null) return;
             try
             {
+                var session = _roomSession;
+                if (session != null) _ = ViewModel.RunBusyAsync(() => UpdateChatHeaderAsync(session, _chatMid));
                 ViewModel.RefreshCachedMessages(); ViewModel.RefreshReadLabels();
                 foreach (var message in ViewModel.Messages) message.RefreshState();
                 QueueBottomScroll();

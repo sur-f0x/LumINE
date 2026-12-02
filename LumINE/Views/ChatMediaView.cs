@@ -30,6 +30,7 @@ namespace LumINE.Views
         private bool _loaded, _animating, _completed;
         private Window _window;
         private Message _soundCheckedFor;
+        private bool _presentationQueued;
 
         public ChatMediaView()
         {
@@ -37,21 +38,20 @@ namespace LumINE.Views
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
             Tapped += OnTapped;
-            LayoutUpdated += (s, e) => TryAutoSound();
-            RegisterPropertyChangedCallback(VisibilityProperty, (s, p) => { if (Visibility == Visibility.Visible) { Start(); TryAutoSound(); } else { Stop(); StickerSoundPlayer.Stop(this); } });
+            LayoutUpdated += (s, e) => Start();
+            RegisterPropertyChangedCallback(VisibilityProperty, (s, p) => { if (Visibility == Visibility.Visible) Start(); else { Stop(); StickerSoundPlayer.Stop(this); } });
         }
         private static void OnSourceChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
         {
             var view = (ChatMediaView)sender;
             if (!view._animating) view._image.Source = args.NewValue as ImageSource;
-            view.TryAutoSound();
+            view.Start();
         }
         private static void OnMessageChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
         {
             var view = (ChatMediaView)sender;
             view._soundCheckedFor = null;
             view.Stop(); view.Start();
-            view.TryAutoSound();
         }
         private void OnLoaded(object sender, RoutedEventArgs args)
         {
@@ -60,7 +60,6 @@ namespace LumINE.Views
             _window = Window.Current;
             if (_window != null) _window.VisibilityChanged += OnWindowVisibilityChanged;
             Start();
-            TryAutoSound();
         }
         private void OnUnloaded(object sender, RoutedEventArgs args)
         {
@@ -73,7 +72,7 @@ namespace LumINE.Views
         }
         private void OnWindowVisibilityChanged(object sender, Windows.UI.Core.VisibilityChangedEventArgs args)
         {
-            if (args.Visible) { Start(); TryAutoSound(); } else { Stop(); StickerSoundPlayer.Stop(this); }
+            if (args.Visible) Start(); else { Stop(); StickerSoundPlayer.Stop(this); }
         }
         private void OnSettingsChanged(string key) { if (key == "AnimateStickers") { Stop(); if (AppSettings.AnimateStickers) Start(); } }
         private void OnTapped(object sender, TappedRoutedEventArgs args)
@@ -95,6 +94,7 @@ namespace LumINE.Views
         }
         private void TryAutoSound()
         {
+            if (!_loaded) return;
             var message = Message;
             if (message == null || !message.IsSticker || message.IsRevoked || object.ReferenceEquals(_soundCheckedFor, message) || _image.Source == null || !IsVisibleInViewport()) return;
             _soundCheckedFor = message;
@@ -129,8 +129,31 @@ namespace LumINE.Views
         }
         private async void Start()
         {
+            // XAML can raise Loaded/LayoutUpdated while its item containers are
+            // being recycled. Never replace image buffers inside those events.
+            if (!_loaded || _presentationQueued) return;
             var message = Message;
-            if (!AppSettings.AnimateStickers || !_loaded || Visibility != Visibility.Visible || _play != null || _completed || message == null || !message.IsSticker || message.IsRevoked || (_window != null && !_window.Visible)) return;
+            if (message == null || !message.IsSticker || message.IsRevoked) return;
+            bool animate = AppSettings.AnimateStickers && _play == null && !_completed;
+            if (!animate && object.ReferenceEquals(_soundCheckedFor, message)) return;
+            _presentationQueued = true;
+            try
+            {
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
+                {
+                    _presentationQueued = false;
+                    if (!_loaded) return;
+                    if (!object.ReferenceEquals(Message, message)) { Start(); return; }
+                    PlayAnimation(); TryAutoSound();
+                });
+            }
+            catch (Exception ex) { _presentationQueued = false; CrashDiagnostics.Record("Sticker.Presentation", ex); }
+        }
+
+        private async void PlayAnimation()
+        {
+            var message = Message;
+            if (!AppSettings.AnimateStickers || !_loaded || Visibility != Visibility.Visible || _play != null || _completed || message == null || !message.IsSticker || message.IsRevoked || !IsVisibleInViewport()) return;
             var session = SessionManager.Current;
             string id;
             if (session == null || message.ContentMetadata == null || !message.ContentMetadata.TryGetValue("STKID", out id)) return;

@@ -12,5 +12,11 @@ namespace LumINE.Services
         public static bool HideMessageContent { get { return Read("HideMessageContent", false); } set { Write("HideMessageContent", value); } }
         public static bool AnimateStickers { get { return Read("AnimateStickers", true); } set { Write("AnimateStickers", value); } }
         public static bool PlayStickerSounds { get { return Read("PlayStickerSounds", true); } set { Write("PlayStickerSounds", value); } }
+        public static bool PeopleSyncEnabled(string account) { return !string.IsNullOrEmpty(account) && Read("PeopleSync." + account, false); }
+        public static void SetPeopleSyncEnabled(string account, bool enabled)
+        {
+            if (string.IsNullOrEmpty(account)) throw new ArgumentException("account");
+            Write("PeopleSync." + account, enabled);
+        }
     }
 }

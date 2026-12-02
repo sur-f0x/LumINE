@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using System.Threading.Tasks;
+using System.Threading;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Security.Cryptography;
 using Windows.Security.Cryptography.Core;
@@ -15,15 +16,21 @@ namespace LumINE.Services.Vyline
     public static class AvatarCache
     {
         private const string Cdn = "https://profile.line-scdn.net/";
+        private static readonly SemaphoreSlim LoadGate = new SemaphoreSlim(2, 2);
 
-        public static async Task<BitmapImage> GetAsync(string accountId, string picturePath)
+        public static async Task<BitmapImage> GetAsync(string accountId, string picturePath, CancellationToken cancellation = default(CancellationToken))
         {
-            var file = await GetFileAsync(accountId, picturePath);
-            if (file == null) return null;
-            var image = new BitmapImage();
-            using (IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read).AsTask())
-                await image.SetSourceAsync(stream).AsTask();
-            return image;
+            int generation = LumINE.Utils.ForegroundUi.Generation;
+            await LoadGate.WaitAsync(cancellation);
+            try
+            {
+                if (!LumINE.Utils.ForegroundUi.IsCurrent(generation)) return null;
+                var file = await GetFileAsync(accountId, picturePath);
+                if (file == null || !LumINE.Utils.ForegroundUi.IsCurrent(generation)) return null;
+                cancellation.ThrowIfCancellationRequested();
+                return await LumINE.Utils.UiImageLoader.LoadAsync(file, 96, cancellation);
+            }
+            finally { LoadGate.Release(); }
         }
 
         // No XAML objects: safe to call from the notification background worker.

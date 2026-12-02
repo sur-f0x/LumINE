@@ -58,8 +58,25 @@ namespace LumINE.Utils
             // Back always leads to the list, including a cold launch or a tap
             // while a different conversation/settings page was already open.
             frame.BackStack.Clear();
-            ((ChatListPage)frame.Content).OpenChat(route.ChatId);
+            ((ChatListPage)frame.Content).QueueOpenChat(route.ChatId);
             return true;
+        }
+    }
+
+    // A root Frame navigation can finish before its nested Frame is loaded.
+    // Keep only the latest activation until both XAML and the foreground are ready.
+    public sealed class ChatActivationQueue
+    {
+        private string _chat, _account;
+        public bool HasPending { get { return _chat != null; } }
+        public void Request(string account, string chat) { _account = account; _chat = chat; }
+        public void Clear() { _account = null; _chat = null; }
+        public string Take(string account, bool ready)
+        {
+            if (!ready) return null;
+            string chat = string.Equals(account, _account, StringComparison.Ordinal) ? _chat : null;
+            Clear();
+            return chat;
         }
     }
 }

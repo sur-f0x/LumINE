@@ -15,17 +15,23 @@
                 <TextBlock Text="オンにすると通知・ライブタイルの本文を「新規メッセージ」に置き換えます。保存時に、それまでの通知履歴も消去します。" TextWrapping="Wrap" Foreground="#666666" Margin="0,6,0,12"/>
                 <Button Content="通知をテスト" Click="TestNotification_Click" Margin="0,0,0,8"/>
                 <Button Content="ロック画面の設定を開く" Click="LockScreen_Click"/>
-                <TextBlock Text="件数を表示するには、Windowsのロック画面設定の「状態の概要を表示するアプリ」でLumINEを選択してください。タイルの本文は中サイズ・横長で表示します。" TextWrapping="Wrap" Foreground="#666666" Margin="0,8,0,12"/>
+                <TextBlock Text="件数を表示するには、Windowsのロック画面設定の「状態の概要を表示するアプリ」でLumINEを選択してください。" TextWrapping="Wrap" Foreground="#666666" Margin="0,8,0,12"/>
                 <TextBlock x:Name="NotificationStatusText" TextWrapping="Wrap" Foreground="#777777" FontSize="12" Margin="0,0,0,20"/>
+                <TextBlock Text="Peopleハブ" FontSize="18" Foreground="#3F4663" Margin="0,0,0,10"/>
+                <ToggleSwitch x:Name="PeopleSyncToggle" Header="LINEの友だちをPeopleに同期" OnContent="オン" OffContent="オフ"/>
+                <TextBlock Text="このLINEアカウントの友だちの名前とアイコンをPeopleに同期します。オフにして保存するとLumINEが同期した分だけをPeopleから削除します。" TextWrapping="Wrap" Foreground="#666666" Margin="0,6,0,12"/>
+                <Button x:Name="PeopleSyncNowButton" Content="今すぐ同期" Click="PeopleSyncNow_Click"/>
+                <TextBlock Text="同期後はPeopleのプロフィールからLumINEでメッセージを送信できます。" TextWrapping="Wrap" Foreground="#666666" Margin="0,6,0,0"/>
+                <TextBlock x:Name="PeopleSyncStatusText" TextWrapping="Wrap" Foreground="#777777" FontSize="12" Margin="0,8,0,20"/>
                 <TextBlock Text="トーク表示" FontSize="18" Foreground="#3F4663" Margin="0,0,0,10"/>
                 <ToggleSwitch x:Name="AnimateToggle" Header="動くスタンプをアニメーション表示" OnContent="オン" OffContent="静止画で表示"/>
                 <TextBlock Text="オフにすると、スタンプを静止画で表示して処理負荷を抑えます。" TextWrapping="Wrap" Foreground="#666666" Margin="0,6,0,20"/>
                 <ToggleSwitch x:Name="StickerSoundToggle" Header="スタンプの音の再生" OnContent="オン" OffContent="オフ"/>
-                <TextBlock Text="初回表示・送信・タップ時に音声付きスタンプの音を再生します。オフにするとタップ時も再生しません。" TextWrapping="Wrap" Foreground="#666666" Margin="0,6,0,20"/>
+                <TextBlock Text="初回表示・送信・タップ時に音声付きスタンプの音を再生します。" TextWrapping="Wrap" Foreground="#666666" Margin="0,6,0,20"/>
                 <TextBlock Text="セキュリティ" FontSize="18" Foreground="#3F4663" Margin="0,0,0,10"/>
                 <ToggleSwitch x:Name="HelloToggle" Header="起動時にWindows Helloで認証" OnContent="オン" OffContent="オフ"/>
-                <TextBlock Text="アプリを起動したときに、端末のPIN・虹彩・指紋などWindowsが提供する認証を要求します。オン・オフの変更時にも本人確認を行います。端末側でサインインオプションを設定してください。" TextWrapping="Wrap" Foreground="#666666" Margin="0,6,0,20"/>
-                <TextBlock Text="LumINE 1.1" FontSize="18" Foreground="#3F4663" Margin="0,0,0,4"/>
+                <TextBlock Text="アプリを起動したときに、端末のPIN・虹彩・指紋などWindowsが提供する認証を要求します。端末側でサインインオプションを設定してください。" TextWrapping="Wrap" Foreground="#666666" Margin="0,6,0,20"/>
+                <TextBlock Text="LumINE 1.2" FontSize="18" Foreground="#3F4663" Margin="0,0,0,4"/>
                 <TextBlock Text="(C)2026 Surfox" FontSize="12" Foreground="#666666" Margin="0,0,0,10"/>
                 <Button Content="謝辞・ライセンス" Click="Attributions_Click" Margin="0,0,0,16"/>
                 <Button Content="ログアウト" Click="Logout_Click" Foreground="#B00020"/>

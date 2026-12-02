@@ -72,7 +72,7 @@ namespace LumINE.Services.Vyline
             }
         }
 
-        public static async Task<BitmapImage> GetImageAsync(LineSession session, LumINE.Models.Message message)
+        public static async Task<BitmapImage> GetImageAsync(LineSession session, LumINE.Models.Message message, System.Threading.CancellationToken cancellation = default(System.Threading.CancellationToken))
         {
             if (session == null || message == null) return null;
             bool sticker = message.ContentType == 7;
@@ -89,6 +89,7 @@ namespace LumINE.Services.Vyline
             Exception failure = null;
             for (int attempt = 0; attempt < (sticker ? 2 : 6); attempt++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 try
                 {
                     if (file == null)
@@ -99,11 +100,9 @@ namespace LumINE.Services.Vyline
                         file = await folder.CreateFileAsync(cacheName, CreationCollisionOption.ReplaceExisting);
                         await FileIO.WriteBytesAsync(file, bytes);
                     }
-                    var image = new BitmapImage { DecodePixelWidth = 640 };
-                    using (IRandomAccessStream stream = await file.OpenAsync(FileAccessMode.Read))
-                        await image.SetSourceAsync(stream);
-                    return image;
+                    return await LumINE.Utils.UiImageLoader.LoadAsync(file, 640, cancellation);
                 }
+                catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
                 {
                     failure = ex;

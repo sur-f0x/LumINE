@@ -61,10 +61,10 @@ __REACTION__
   public string MediaFallbackText {get{return "media";}}
  }
 }
-namespace LumINE.Utils {public static class ForegroundUi{public static bool IsReady=true;}}
+namespace LumINE.Utils {public static class ForegroundUi{public static bool IsReady=true;}public static class CrashDiagnostics{public static void Record(string stage,Exception ex){throw new Exception(stage,ex);}}}
 namespace Windows.UI.Xaml.Media {public class ImageSource{}}
 namespace LumINE.Services.Vyline {
- public static class AvatarCache {public static Task<Windows.UI.Xaml.Media.ImageSource> GetAsync(string account,string path){return Task.FromResult(new Windows.UI.Xaml.Media.ImageSource());}}
+ public static class AvatarCache {public static Task<Windows.UI.Xaml.Media.ImageSource> GetAsync(string account,string path,CancellationToken cancellation=default(CancellationToken)){return Task.FromResult(new Windows.UI.Xaml.Media.ImageSource());}}
  public class BatchTalk {
   public int Calls,LastDistinctSenders;
   public Task<List<object>> GetContactsAsync(List<string> mids){Calls++;LastDistinctSenders=mids.Distinct().Count();return Task.FromResult(mids.Select(mid=>(object)new Dictionary<int,object>{{1,mid},{27,"Name:"+mid}}).ToList());}
@@ -85,6 +85,8 @@ public class BatchView {
  SemaphoreSlim _senderGate=new SemaphoreSlim(1,1),_mediaGate=new SemaphoreSlim(4,4);
  Dictionary<string,ChatStoreSenderInfo> _senderCache=new Dictionary<string,ChatStoreSenderInfo>();
  Task _senderTask=Task.CompletedTask;bool _senderRefreshPending;
+ CancellationTokenSource _lifetime=new CancellationTokenSource();
+ bool IsActive(LineSession session){return !_lifetime.IsCancellationRequested;}
  class ChatStoreSenderInfo {public string Name,PicturePath;public bool AvatarLoaded;public Windows.UI.Xaml.Media.ImageSource Avatar;}
  public LumINE.ViewModels.MessageCollection Messages=new LumINE.ViewModels.MessageCollection();
  public event Action MessagesChanged;

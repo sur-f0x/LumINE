@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.ObjectModel;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Threading.Tasks;
 using System.Threading;
@@ -26,9 +27,14 @@ namespace LumINE.ViewModels
         private readonly Dictionary<string, ChatStoreSenderInfo> _senderCache = new Dictionary<string, ChatStoreSenderInfo>(StringComparer.Ordinal);
         private readonly SemaphoreSlim _senderGate = new SemaphoreSlim(1, 1);
         private readonly SemaphoreSlim _mediaGate = new SemaphoreSlim(4, 4);
-        private readonly HashSet<Message> _mediaLoads = new HashSet<Message>();
+        private readonly ConcurrentDictionary<Message, byte> _mediaLoads = new ConcurrentDictionary<Message, byte>();
         private Task _senderTask = Task.CompletedTask;
         private bool _senderRefreshPending;
+        private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
+        private Task _latestLoadTask;
+
+        public void Deactivate() { _lifetime.Cancel(); }
+        private bool IsActive(LineSession session) { return !_lifetime.IsCancellationRequested && object.ReferenceEquals(session, SessionManager.Current); }
 
         public MessageCollection Messages { get; } = new MessageCollection();
 
@@ -81,16 +87,18 @@ namespace LumINE.ViewModels
 
         public Task LoadOlderHistoryAsync()
         {
+            if (_lifetime.IsCancellationRequested) return Task.CompletedTask;
             return _historyTask ?? (_historyTask = RunBusyAsync(LoadHistoryCoreAsync));
         }
 
         private async Task LoadHistoryCoreAsync()
         {
             var session = SessionManager.Current;
-            if (session == null) return;
+            if (session == null || !IsActive(session)) return;
             try
             {
                 var history = await session.Line.FetchMessagesAsync(_chatMid, 50);
+                if (!IsActive(session)) return;
                 _historyLoaded = true;
                 DisplayMessages(session, history);
             }
@@ -103,7 +111,11 @@ namespace LumINE.ViewModels
         }
 
         /// <summary>Must be called on the UI thread.</summary>
-        public Task LoadMessagesAsync() { return RunBusyAsync(LoadMessagesCoreAsync); }
+        public Task LoadMessagesAsync()
+        {
+            if (_lifetime.IsCancellationRequested) return Task.CompletedTask;
+            return _latestLoadTask != null && !_latestLoadTask.IsCompleted ? _latestLoadTask : (_latestLoadTask = RunBusyAsync(LoadMessagesCoreAsync));
+        }
 
         private async Task LoadMessagesCoreAsync()
         {
@@ -112,13 +124,16 @@ namespace LumINE.ViewModels
             try
             {
                 var cached = await session.Line.FetchCachedLatestMessagesAsync(_chatMid, 50);
+                if (!IsActive(session)) return;
                 if (cached.Count > 0) DisplayMessages(session, _historyLoaded ? session.Store.GetCachedMessages(_chatMid) : cached);
                 var messages = await session.Line.FetchLatestMessagesAsync(_chatMid, 50);
+                if (!IsActive(session)) return;
                 DisplayMessages(session, _historyLoaded ? session.Store.GetCachedMessages(_chatMid) : messages);
                 StatusMessage = "";
             }
             catch (Exception ex)
             {
+                if (!IsActive(session)) return;
                 System.Diagnostics.Debug.WriteLine("[ChatRoom] load failed: " + ex.Message);
                 StatusMessage = "メッセージを取得できませんでした。通信状態を確認してください。";
             }
@@ -165,7 +180,7 @@ namespace LumINE.ViewModels
 
         private void DisplayMessages(LineSession session, List<Message> messages, bool scroll = true)
         {
-            if (!LumINE.Utils.ForegroundUi.IsReady) return;
+            if (!IsActive(session) || !LumINE.Utils.ForegroundUi.IsReady) return;
             try
             {
                 // Read the store at publication time: an older history request
@@ -247,38 +262,50 @@ namespace LumINE.ViewModels
 
         private async Task LoadMessageImageAsync(LineSession session, Message message)
         {
-            await _mediaGate.WaitAsync();
-            try { if (!message.IsRevoked) { message.MediaImage = await MessageMediaCache.GetImageAsync(session, message); message.MediaLoadError = null; } }
-            catch (Exception ex) { System.Diagnostics.Debug.WriteLine("[Media] load failed: " + ex); message.MediaLoadError = ex.Message; }
-            finally { _mediaGate.Release(); _mediaLoads.Remove(message); }
+            bool entered = false;
+            try
+            {
+                await _mediaGate.WaitAsync(_lifetime.Token); entered = true;
+                if (!IsActive(session) || message.IsRevoked) return;
+                var image = await MessageMediaCache.GetImageAsync(session, message, _lifetime.Token);
+                if (!IsActive(session) || message.IsRevoked) return;
+                message.MediaImage = image; message.MediaLoadError = null;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (IsActive(session)) { LumINE.Utils.CrashDiagnostics.Record("ChatRoom.Media", ex); message.MediaLoadError = ex.Message; } }
+            finally { if (entered) _mediaGate.Release(); byte ignored; _mediaLoads.TryRemove(message, out ignored); }
         }
 
         public void PrepareMedia(Message message)
         {
             var session = SessionManager.Current;
-            if (session == null || message == null || message.IsDateSeparator || message.IsRevoked || message.MediaImage != null || (message.ContentType != 1 && message.ContentType != 7)) return;
-            if (_mediaLoads.Add(message)) _ = LoadMessageImageAsync(session, message);
+            if (!IsActive(session) || session == null || message == null || message.IsDateSeparator || message.IsRevoked || message.MediaImage != null || (message.ContentType != 1 && message.ContentType != 7)) return;
+            if (_mediaLoads.TryAdd(message, 0)) _ = LoadMessageImageAsync(session, message);
         }
 
         private void QueueSenderInfo(LineSession session)
         {
+            if (!IsActive(session)) return;
             _senderRefreshPending = true;
             if (_senderTask.IsCompleted) _senderTask = LoadSenderInfosAsync(session);
         }
 
         private async Task LoadSenderInfosAsync(LineSession session)
         {
-            await _senderGate.WaitAsync();
+            bool entered = false;
             try
             {
+                await _senderGate.WaitAsync(_lifetime.Token); entered = true;
                 do
                 {
+                    if (!IsActive(session)) return;
                     _senderRefreshPending = false;
                     var messages = Messages.Reverse().Where(m => !m.IsDateSeparator && !m.IsMine && !string.IsNullOrEmpty(m.From)).ToList();
                     var missing = messages.Select(m => m.From).Distinct(StringComparer.Ordinal).Where(mid => !_senderCache.ContainsKey(mid)).ToList();
                     if (missing.Count > 0)
                     {
                         var contacts = await session.Talk.GetContactsAsync(missing);
+                        if (!IsActive(session)) return;
                         foreach (var raw in contacts)
                         {
                             var contact = raw as Dictionary<int, object>;
@@ -295,19 +322,27 @@ namespace LumINE.ViewModels
                     }
                     foreach (var message in messages) message.SenderName = _senderCache[message.From].Name;
                     await Task.WhenAll(avatars);
+                    if (!IsActive(session)) return;
                     foreach (var message in messages) message.SenderAvatar = _senderCache[message.From].Avatar;
                 } while (_senderRefreshPending);
             }
-            catch (Exception ex) { System.Diagnostics.Debug.WriteLine("[ChatRoom] sender batch: " + ex.Message); }
-            finally { _senderGate.Release(); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (IsActive(session)) LumINE.Utils.CrashDiagnostics.Record("ChatRoom.Senders", ex); }
+            finally { if (entered) _senderGate.Release(); }
         }
 
         private async Task LoadSenderAvatarAsync(LineSession session, ChatStoreSenderInfo info)
         {
-            await _mediaGate.WaitAsync();
-            try { if (!string.IsNullOrEmpty(info.PicturePath)) info.Avatar = await AvatarCache.GetAsync(session.AccountId, info.PicturePath); info.AvatarLoaded = true; }
+            bool entered = false;
+            try
+            {
+                await _mediaGate.WaitAsync(_lifetime.Token); entered = true;
+                if (!IsActive(session)) return;
+                if (!string.IsNullOrEmpty(info.PicturePath)) info.Avatar = await AvatarCache.GetAsync(session.AccountId, info.PicturePath, _lifetime.Token);
+                if (IsActive(session) && (string.IsNullOrEmpty(info.PicturePath) || info.Avatar != null)) info.AvatarLoaded = true;
+            }
             catch { }
-            finally { _mediaGate.Release(); }
+            finally { if (entered) _mediaGate.Release(); }
         }
 
         private static string GetField(Dictionary<int, object> fields, int id)
@@ -392,7 +427,9 @@ namespace LumINE.ViewModels
             try
             {
                 await session.Line.MarkAsReadAsync(_chatMid);
+                if (!IsActive(session)) return;
                 await session.Read.RefreshReadReceiptsAsync(_chatMid, true);
+                if (!IsActive(session)) return;
                 foreach (var message in Messages)
                     if (!message.IsDateSeparator) message.ReadLabel = GetReadLabel(message);
             }

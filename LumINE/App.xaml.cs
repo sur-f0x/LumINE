@@ -32,7 +32,9 @@ namespace LumINE
         protected override void OnActivated(Windows.ApplicationModel.Activation.IActivatedEventArgs args)
         {
             var toast = args as Windows.ApplicationModel.Activation.ToastNotificationActivatedEventArgs;
+            var protocol = args as Windows.ApplicationModel.Activation.ProtocolActivatedEventArgs;
             if (toast != null) ActivateForeground(toast.Argument);
+            else if (protocol != null) ActivateForeground(LumINE.Utils.PeopleMessageNavigation.Resolve(protocol.Uri));
             else base.OnActivated(args);
         }
 

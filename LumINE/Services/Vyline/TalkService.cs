@@ -130,12 +130,13 @@ namespace LumINE.Services.Vyline
             return unique;
         }
 
-        public async Task<List<string>> GetAllContactIdsAsync()
+        public async Task<List<string>> GetAllContactIdsAsync(bool requireComplete = false)
         {
             var result = await _request.RequestCoreAsync(RequestPath,
                 new List<ThriftField>(), "getAllContactIds", null, false, 15000, CancellationToken.None)
                 .ConfigureAwait(false);
             var raw = result.Success as List<object>;
+            if (requireComplete && raw == null) throw new InvalidOperationException("getAllContactIdsの応答形式が不正なため、連絡先の同期を中止しました。");
             var mids = new List<string>();
             if (raw != null)
                 foreach (var item in raw)
